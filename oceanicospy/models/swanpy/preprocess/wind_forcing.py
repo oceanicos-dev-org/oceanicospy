@@ -4,6 +4,9 @@ import glob as glob
 
 from .... import utils
 from ....utils.wind import download_era5_winds, download_cmds_winds
+from ._timing import nonstat_time_info, read_ascii_times
+
+WIND_TIME_FORMAT = '%Y%m%d.%H%M'
 
 class WindForcing:
     """
@@ -77,21 +80,12 @@ class WindForcing:
         """
 
         ds_era5 = xr.load_dataset(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{era5_filename}',engine='netcdf4')
+        ds_era5 = self._south_to_north(ds_era5)
 
         v10 = ds_era5.variables['v10'].values
         u10 = ds_era5.variables['u10'].values
         time = pd.to_datetime(ds_era5.variables['valid_time'].values)
-        time_to_write = time.format(formatter=lambda x: x.strftime('%Y%m%d.%H%M'))
-
-        file = open(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}','w')
-        for idx,t in enumerate(time_to_write):
-            file.write(t)
-            file.write('\n')
-            u10_to_write=u10[idx]
-            v10_to_write=v10[idx]
-            file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-            file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-        file.close()
+        self._write_wind_ascii(time, u10, v10, ascii_filename)
 
     def _CMDS_nc_to_ascii(self,cmds_filename,ascii_filename):
         """
@@ -107,21 +101,55 @@ class WindForcing:
         """
 
         ds_cdms = xr.load_dataset(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{cmds_filename}',engine='netcdf4')
+        ds_cdms = self._south_to_north(ds_cdms)
 
         v10 = ds_cdms.variables['northward_wind'].values
         u10 = ds_cdms.variables['eastward_wind'].values
         time = pd.to_datetime(ds_cdms.variables['time'].values)
-        time_to_write = time.format(formatter=lambda x: x.strftime('%Y%m%d.%H%M'))
+        self._write_wind_ascii(time, u10, v10, ascii_filename)
 
-        file = open(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}','w')
-        for idx,t in enumerate(time_to_write):
-            file.write(t)
-            file.write('\n')
-            u10_to_write=u10[idx,::-1,:] # the order in the latitude is reversed because higher lats are first
-            v10_to_write=v10[idx,::-1,:]
-            file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-            file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-        file.close()
+    @staticmethod
+    def _south_to_north(ds):
+        """
+        Order the dataset with latitude ascending (south to north) and longitude
+        ascending (west to east).
+
+        The wind file is read by SWAN with ``idla = 3`` (the same layout as the
+        bathymetry, friction and water-level files): the first row of each field
+        is the southern row. ERA5 delivers latitude in descending order, so
+        without this step the field is read north-south mirrored.
+        """
+        for name in ('latitude', 'lat'):
+            if name in ds.dims:
+                ds = ds.sortby(name)
+                break
+        else:
+            raise ValueError('Wind dataset has no latitude dimension (latitude or lat).')
+        for name in ('longitude', 'lon'):
+            if name in ds.dims:
+                ds = ds.sortby(name)
+                break
+        return ds
+
+    def _write_wind_ascii(self, time, u10, v10, ascii_filename):
+        """
+        Write wind fields to a SWAN ASCII file: for each time step, one header
+        line with the date (``YYYYMMDD.HHMM``), then all x-components and then
+        all y-components, row by row from south to north.
+        """
+        filepath = f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}'
+        time_to_write = pd.DatetimeIndex(time).strftime(WIND_TIME_FORMAT)
+        with open(filepath, 'w') as file:
+            for idx, t in enumerate(time_to_write):
+                file.write(t)
+                file.write('\n')
+                file.write(pd.DataFrame(u10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
+                file.write(pd.DataFrame(v10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
+
+    def _wind_time_info(self, ascii_dir, ascii_filename):
+        """Return the NONSTAT parameters (start, step, end) of a written wind file."""
+        times = read_ascii_times(f'{ascii_dir}{ascii_filename}', WIND_TIME_FORMAT)
+        return nonstat_time_info(times, 'wind')
 
     def get_winds_from_ERA5(self,utc_offset_hours,filename='winds_era5.nc',format_localtime=False,override=False):
         """
@@ -240,6 +268,7 @@ class WindForcing:
                 self.wind_info.update({"winds_file":f"../../input/domain_0{self.domain_number}/winds.wnd"})
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
+            self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
             return self.wind_info
         return None
 
@@ -287,7 +316,7 @@ class WindForcing:
                 self.wind_info.update({"winds_file":f"../../input/domain_0{self.domain_number}/winds.wnd"})
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
-
+            self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
             return self.wind_info
 
     def use_constant_wind(self,wind_speed,wind_dir):

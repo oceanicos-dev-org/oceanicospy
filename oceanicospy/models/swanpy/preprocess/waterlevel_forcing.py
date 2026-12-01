@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .... import utils
 from ....utils.waterlevel import download_uhslc_waterlevel, load_uhslc_waterlevel
+from ._timing import nonstat_time_info
 
 class WaterLevelForcing:
     """
@@ -186,6 +187,12 @@ class WaterLevelForcing:
         self.dataset_filtered = df.loc[
             (df.index >= self.init.ini_date) & (df.index <= self.init.end_date)
         ]
+        if self.dataset_filtered["depth[m]"].isna().any():
+            n_gaps = int(self.dataset_filtered["depth[m]"].isna().sum())
+            raise ValueError(
+                f"Water level has {n_gaps} missing values between {self.init.ini_date} and "
+                f"{self.init.end_date}; SWAN cannot read NaN. Fill the gaps before writing the file."
+            )
 
         bathymetry_grid = self._load_bathymetry()
         out_path = domain_dir / ascii_filename
@@ -264,6 +271,7 @@ class WaterLevelForcing:
 
         if self.wl_info!=None:
             self.wl_info.update({"wl_file":f"../../input/domain_0{self.domain_number}/{ascii_filename}"})
+            self.wl_info.update(nonstat_time_info(self.dataset_filtered.index, "wl"))
             return self.wl_info
         return None
 
