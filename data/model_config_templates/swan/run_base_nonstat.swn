@@ -22,7 +22,7 @@ READ WIND 1 '$winds_file' 3 0 1 0 FREE
 $
 $ Water level -------------------------------------------
 INP WLEV REG $lon_ll_corner_wl $lat_ll_corner_wl 0. $nx_wl $ny_wl $dx_wl $dy_wl EXC -9999. NONSTAT $wl_ini_date $wl_dt_min MIN $wl_end_date
-READ WLEV 1 '$wl_file' 3 0 1 0 FREE
+READ WLEV 1 '$wl_file' 3 0 1 FREE
 $
 $ Initial conditions-------------------------------------
 INIT DEF

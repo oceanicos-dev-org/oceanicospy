@@ -129,4 +129,5 @@ def test_template_lines_are_nonstationary(case, era5_file):
     assert "READ WIND 1 '../../input/domain_01/winds.wnd' 3 0 1 0 FREE" in lines
     assert ("INP WLEV REG 278 12.3 0. 1 1 0.1 0.1 EXC -9999. NONSTAT 20221002.000000 60 MIN "
             "20221002.030000") in lines
-    assert "READ WLEV 1 '../../input/domain_01/water_levels.wl' 3 0 1 0 FREE" in lines
+    # scalar field: no nhedvec (SWAN rejects a fourth number before FREE for WLEV)
+    assert "READ WLEV 1 '../../input/domain_01/water_levels.wl' 3 0 1 FREE" in lines
