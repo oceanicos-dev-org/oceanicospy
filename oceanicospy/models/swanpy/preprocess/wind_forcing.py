@@ -1,4 +1,5 @@
 import xarray as xr
+import numpy as np
 import pandas as pd
 import glob as glob
 
@@ -147,6 +148,38 @@ class WindForcing:
                 file.write(pd.DataFrame(u10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
                 file.write(pd.DataFrame(v10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
 
+    def _wind_grid_info(self, nc_dir, nc_filename):
+        """
+        Return the INPGRID WIND parameters of the grid actually written to the ASCII file.
+
+        The wind file holds the grid of the downloaded dataset, which is not the
+        grid requested in ``wind_info``: CMEMS delivers its native 0.125 deg grid,
+        while ERA5 is delivered interpolated to the requested spacing. If
+        ``INPGRID WIND`` declared another grid, SWAN would read the wrong number of
+        values per field and drift through the file. Longitudes follow the
+        convention of the user's ``lon_ll_corner_wind`` (0-360 or -180-180).
+        """
+        ds = self._south_to_north(xr.load_dataset(f'{nc_dir}{nc_filename}', engine='netcdf4'))
+        lat_name = 'latitude' if 'latitude' in ds.dims else 'lat'
+        lon_name = 'longitude' if 'longitude' in ds.dims else 'lon'
+        lat = ds[lat_name].values.astype(float)
+        lon = ds[lon_name].values.astype(float)
+        user_lon = (self.wind_info or {}).get('lon_ll_corner_wind')
+        if user_lon is not None and user_lon > 180:
+            lon = np.where(lon < 0, lon + 360.0, lon)
+        elif user_lon is not None and user_lon < 0:
+            lon = np.where(lon > 180, lon - 360.0, lon)
+        info = {}
+        for coord, key in ((lon, 'x'), (lat, 'y')):
+            steps = np.diff(coord)
+            if len(coord) < 2 or not np.allclose(steps, steps[0], rtol=1e-4, atol=1e-6):
+                raise ValueError(f'Wind dataset {key}-coordinate must be regular with at least two points.')
+            info[f'n{key}_wind'] = len(coord) - 1
+            info[f'd{key}_wind'] = round(float(steps[0]), 6)
+        info['lon_ll_corner_wind'] = round(float(lon[0]), 6)
+        info['lat_ll_corner_wind'] = round(float(lat[0]), 6)
+        return info
+
     def _wind_time_info(self, ascii_dir, ascii_filename):
         """Return the NONSTAT parameters (start, step, end) of a written wind file."""
         times = read_ascii_times(f'{ascii_dir}{ascii_filename}', WIND_TIME_FORMAT)
@@ -274,6 +307,7 @@ class WindForcing:
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
             self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
+            self.wind_info.update(self._wind_grid_info(origin_domain_dir, era5_filename))
             return self.wind_info
         return None
 
@@ -322,6 +356,7 @@ class WindForcing:
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
             self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
+            self.wind_info.update(self._wind_grid_info(origin_domain_dir, cdms_filename))
             return self.wind_info
 
     def use_constant_wind(self,wind_speed,wind_dir):

@@ -125,9 +125,47 @@ def test_template_lines_are_nonstationary(case, era5_file):
     wl.fill_wl_section()
 
     lines = swn.read_text().splitlines()
-    assert "INP WIND REG 278 12.3 0. 1 2 0.3 0.3 NONSTAT 20221002.000000 60 MIN 20221002.030000" in lines
+    # the INPGRID WIND grid comes from the written data (3 x 2 points, 0.3 deg), not from wind_info
+    assert "INP WIND REG 278.0 12.3 0. 1 2 0.3 0.3 NONSTAT 20221002.000000 60 MIN 20221002.030000" in lines
     assert "READ WIND 1 '../../input/domain_01/winds.wnd' 3 0 1 0 FREE" in lines
     assert ("INP WLEV REG 278 12.3 0. 1 1 0.1 0.1 EXC -9999. NONSTAT 20221002.000000 60 MIN "
             "20221002.030000") in lines
     # scalar field: no nhedvec (SWAN rejects a fourth number before FREE for WLEV)
     assert "READ WLEV 1 '../../input/domain_01/water_levels.wl' 3 0 1 FREE" in lines
+
+
+@pytest.fixture
+def cmds_file(case):
+    """CMEMS-like wind file: native 0.125 deg grid (5 x 5), negative longitudes, hourly."""
+    lat = np.array([12.3125, 12.4375, 12.5625, 12.6875, 12.8125])
+    lon = np.array([-81.9375, -81.8125, -81.6875, -81.5625, -81.4375])
+    time = pd.date_range("2023-05-07 00:00", periods=3, freq="h")
+    u = np.broadcast_to(lat[None, :, None], (3, 5, 5)).copy()
+    v = np.broadcast_to(lon[None, None, :], (3, 5, 5)).copy()
+    ds = xr.Dataset({"eastward_wind": (("time", "latitude", "longitude"), u),
+                     "northward_wind": (("time", "latitude", "longitude"), v)},
+                    coords={"time": time, "latitude": lat, "longitude": lon})
+    path = Path(case.dict_folders["input"]) / "domain_01" / "winds_cmds.nc"
+    ds.to_netcdf(path)
+    return path.name
+
+
+def test_cmds_wind_grid_follows_the_written_data(case, cmds_file):
+    # requested grid (0.025 deg, 24 x 24) differs from the delivered one (0.125 deg, 4 x 4 meshes)
+    requested = dict(lon_ll_corner_wind=278, lat_ll_corner_wind=12.3, nx_wind=24, ny_wind=24,
+                     dx_wind=0.025, dy_wind=0.025)
+    wind = WindForcing(init=case, domain_number=1, wind_info=requested, use_link=False)
+    info = wind.write_CMDS_ascii(cmds_file, "winds.wnd")
+    assert info["nx_wind"] == 4 and info["ny_wind"] == 4
+    assert info["dx_wind"] == pytest.approx(0.125) and info["dy_wind"] == pytest.approx(0.125)
+    assert info["lon_ll_corner_wind"] == pytest.approx(278.0625)   # 0-360, like the user's grid
+    assert info["lat_ll_corner_wind"] == pytest.approx(12.3125)
+    lines = (Path(case.dict_folders["input"]) / "domain_01" / "winds.wnd").read_text().splitlines()
+    assert len(lines[1].split()) == 5                               # one value per grid column
+    assert float(lines[1].split()[0]) == pytest.approx(12.3125, abs=1e-3)   # first row = south
+
+    swn = Path(case.dict_folders["run"]) / "domain_01" / "run.swn"
+    shutil.copy(TEMPLATE, swn)
+    wind.fill_wind_section()
+    assert ("INP WIND REG 278.0625 12.3125 0. 4 4 0.125 0.125 NONSTAT 20230507.000000 60 MIN "
+            "20230507.020000") in swn.read_text().splitlines()
