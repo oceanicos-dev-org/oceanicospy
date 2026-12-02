@@ -3,10 +3,10 @@
 %%%                                                                          %%%
 %%% date:     30-May-24 	                                                 %%%
 %%% function: manual   
-%%% case:     $case_description                                               %%%
+%%% case:     $case_description                                              %%%
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-%%% Physics %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% Physics %%%
 flow = $act_flow
 morphology = $act_morf
 sedtrans = $act_sedtrans
@@ -16,13 +16,17 @@ vegetation = $act_veg
 porcanflow = $act_porcanflow
 wind = $act_wnd
 
-%%% Grid parameters %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% Grid parameters %%%
 
+gridform  = $gridform
+xyfile    = $xyfilepath
 xfile     = $xfilepath
 yfile     = $yfilepath
-depfile   = $depfilepath
 nx        = $meshes_x
 ny        = $meshes_y
+xori      = $xori
+yori      = $yori
+depfile   = $depfilepath
 vardx     = 1
 thetamin  = $thetamin
 thetamax  = $thetamax
@@ -31,15 +35,25 @@ thetanaut = 1
 alfa      = $alfa
 posdwn    = $posdwn
 
-%%% Wave boundary condition parameters %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% Waves: boundary and propagation %%%
 
 wbctype    = $bctype
 bcfile     = $bcfilepath
 wbcversion = $w_bc_version
 nspectrumloc = $n_spectrum_loc
+scheme       = $scheme
+gamma        = $gamma
+gammax       = $gammax
+nspr         = $nspr
+nmax         = $nmax
+snells       = $snells
 
-%%% Wind %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-windfile     = $windfilepath
+%% Flow parameters %%%
+bedfriction  = $bedfriction
+bedfriccoef  = $bedfriccoef
+lat          = $lat
+eps          = $eps
+hmin         = $hmin
 
 %%% Tide %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 tideloc      = $act_tide
@@ -61,7 +75,24 @@ tstart       = $tstart_value
 tint         = $tint_value
 tintg        = $tintg_value
 
-%%% Output variables %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%% Model time %%%
+CFL          = $CFL_parameter
+tstart       = $tstart_value
+tstop        = $tstop_value
+tintg        = $tintg_value
+tintp        = $tintp_value
+
+%%% Sediment transport %%%
+facua        = $facua
+form         = $form
+dilatancy    = $dilatancy
+
+%%% Avalanching %%%
+hswitch      = $hswitch
+dryslp       = $dryslp
+wetslp       = $wetslp
+
+%%% Output selection %%%
 outputformat = netcdf
 ncfilename = $outputfilepath
 
@@ -73,3 +104,6 @@ $string_points
 
 npointvar    = $len_point_vars
 $point_vars
+
+nrugauge = $len_rugauge_points
+$string_rugauge_points

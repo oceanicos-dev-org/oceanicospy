@@ -54,7 +54,7 @@ def download_era5_winds(wind_info, ini_date, end_date, difference_to_UTC, filepa
         return filepath_localtime
     return filepath_utc
 
-def download_cmds_winds(wind_info, ini_date, end_date, difference_to_UTC, filepath, format_localtime):
+def download_cmds_winds(wind_info, ini_date, end_date, difference_to_UTC, filepath, format_localtime, product="nrt"):
     """
     Download CMDS wind data for the specified region and time period.
 
@@ -83,6 +83,9 @@ def download_cmds_winds(wind_info, ini_date, end_date, difference_to_UTC, filepa
         Full path (including filename) where the downloaded file will be saved.
     format_localtime : bool
         If True, formats the time in local time. Defaults to False.
+    product : str, optional
+        CMEMS wind stream: ``"nrt"`` (default, near-real-time) or ``"my"``
+        (multi-year reprocessed, for past periods).
     """
     filepath = Path(filepath)
     CMDSdownload_obj = CMDSDownloader.for_winds(
@@ -95,6 +98,7 @@ def download_cmds_winds(wind_info, ini_date, end_date, difference_to_UTC, filepa
         utc_offset_hours=difference_to_UTC,
         output_path=filepath.parent,
         output_filename=filepath.name,
+        product=product,
     )
     filepath_utc = CMDSdownload_obj.download()
     print("\t CMDS wind data downloaded successfully")

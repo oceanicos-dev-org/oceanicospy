@@ -7,7 +7,16 @@ import copernicusmarine
 import shutil
 import gc
 import time
-import psutil
+
+#: CMEMS L4 hourly sea-surface wind datasets (0.125 deg) selectable in
+#: :meth:`CMDSDownloader.for_winds`. ``"nrt"`` is the near-real-time stream
+#: (WIND_GLO_PHY_L4_NRT_012_004), whose archive only keeps the recent period;
+#: ``"my"`` is the reprocessed multi-year stream (WIND_GLO_PHY_L4_MY_012_006),
+#: for past periods no longer covered by the near-real-time archive.
+CMDS_WIND_DATASETS = {
+    "nrt": "cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H",
+    "my": "cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H",
+}
 
 
 class CMDSDownloader:
@@ -277,7 +286,7 @@ class CMDSDownloader:
         )
 
     @classmethod
-    def for_winds(
+    def for_IBI_waves(
         cls,
         lon_min: float,
         lon_max: float,
@@ -291,11 +300,80 @@ class CMDSDownloader:
         file_format: str = "netcdf",
     ) -> "CMDSDownloader":
         """
+        Create a :class:`CMDSDownloader` pre-configured for wave forecasts from the IBI model.
+
+        Uses the CMEMS IBI wave analysis and forecast dataset
+        ``cmems_mod_ibi_wav_anfc_0.05deg_PT3H-i`` with variables
+        ``VHM0`` (significant wave height), ``VMDR`` (mean wave direction),
+        and ``VTPK`` (peak period).
+
+        Parameters
+        ----------
+        lon_min : float
+            Western boundary of the bounding box in degrees (EPSG:4326).
+        lon_max : float
+            Eastern boundary of the bounding box in degrees (EPSG:4326).
+        lat_min : float
+            Southern boundary of the bounding box in degrees (EPSG:4326).
+        lat_max : float
+            Northern boundary of the bounding box in degrees (EPSG:4326).
+        start_datetime_local : datetime
+            Start of the desired time window in local time.
+        end_datetime_local : datetime
+            End of the desired time window in local time.
+        utc_offset_hours : float
+            Local-time offset from UTC in hours, following the convention
+            ``local - UTC``. For example, UTC-5 (Colombia) is ``-5``.
+        output_path : str or Path
+            Directory where the output file will be written.
+        output_filename : str, optional
+            Name of the output file (e.g. ``"waves_IBI.nc"``).
+        file_format : str, optional
+            ``"netcdf"`` (default) or ``"zarr"``.           
+
+        Returns
+        -------
+        CMDSDownloader
+            Instance configured for IBI wave data.
+        """
+        return cls(
+            dataset_id="cmems_mod_ibi_wav_my_0.027deg_PT1H-i",
+            variables=["VHM0", "VMDR", "VTPK"],
+            lon_min=lon_min,
+            lon_max=lon_max,
+            lat_min=lat_min,
+            lat_max=lat_max,
+            start_datetime_local=start_datetime_local,
+            end_datetime_local=end_datetime_local,
+            utc_offset_hours=utc_offset_hours,
+            output_path=output_path,
+            output_filename=output_filename,
+            file_format=file_format,
+        )
+
+    @classmethod
+    def for_winds(
+        cls,
+        lon_min: float,
+        lon_max: float,
+        lat_min: float,
+        lat_max: float,
+        start_datetime_local: datetime,
+        end_datetime_local: datetime,
+        utc_offset_hours: float,
+        output_path: str | Path,
+        output_filename: str | None = None,
+        file_format: str = "netcdf",
+        product: str = "nrt",
+    ) -> "CMDSDownloader":
+        """
         Create a :class:`CMDSDownloader` pre-configured for surface wind analysis.
 
-        Uses the CMEMS global near-real-time L4 wind dataset
-        ``cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H`` with variables
-        ``eastward_wind`` and ``northward_wind``.
+        Uses a CMEMS global L4 hourly wind dataset at 0.125 degrees with
+        variables ``eastward_wind`` and ``northward_wind``: the near-real-time
+        ``cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H`` (default) or the
+        multi-year reprocessed ``cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H``
+        (see :data:`CMDS_WIND_DATASETS`).
 
         Parameters
         ----------
@@ -320,14 +398,25 @@ class CMDSDownloader:
             Name of the output file (e.g. ``"winds_CMDS.nc"``).
         file_format : str, optional
             ``"netcdf"`` (default) or ``"zarr"``.
+        product : str, optional
+            ``"nrt"`` (default, near-real-time) or ``"my"`` (multi-year
+            reprocessed). Use ``"my"`` for periods older than the
+            near-real-time archive.
 
         Returns
         -------
         CMDSDownloader
             Instance configured for wind data.
+
+        Raises
+        ------
+        ValueError
+            If ``product`` is not one of the keys of :data:`CMDS_WIND_DATASETS`.
         """
+        if product not in CMDS_WIND_DATASETS:
+            raise ValueError(f"product must be one of {sorted(CMDS_WIND_DATASETS)}, got {product!r}")
         return cls(
-            dataset_id="cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H",
+            dataset_id=CMDS_WIND_DATASETS[product],
             variables=["eastward_wind", "northward_wind"],
             lon_min=lon_min,
             lon_max=lon_max,
