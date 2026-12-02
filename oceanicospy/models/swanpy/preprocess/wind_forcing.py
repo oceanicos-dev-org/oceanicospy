@@ -53,7 +53,7 @@ class WindForcing:
         """
         download_era5_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath, format_localtime)
 
-    def _download_CMDS(self, utc_offset_hours, filepath=None, format_localtime=False):
+    def _download_CMDS(self, utc_offset_hours, filepath=None, format_localtime=False, product="nrt"):
         """
         Download CMDS wind data for the specified region and time period.
 
@@ -66,7 +66,8 @@ class WindForcing:
         format_localtime : bool, optional
             If True, formats the time in local time. Defaults to False.
         """
-        download_cmds_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath, format_localtime)
+        download_cmds_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath,
+                            format_localtime, product=product)
 
     def _ERA5_nc_to_ascii(self,era5_filename,ascii_filename):
         """
@@ -187,7 +188,7 @@ class WindForcing:
             else:
                     print("\t ERA5 wind data already exists in domain 1, skipping download")
 
-    def get_winds_from_CMDS(self,utc_offset_hours,filename='winds_cmds.nc',format_localtime=False,override=False):
+    def get_winds_from_CMDS(self,utc_offset_hours,filename='winds_cmds.nc',format_localtime=False,override=False,product='nrt'):
         """
         Download CMDS wind data for the current domain, or skip if already present.
 
@@ -205,19 +206,23 @@ class WindForcing:
             If True, formats the time in local time. Defaults to False.
         override : bool, optional
             If True, re-downloads the file even if it already exists. Defaults to False.
+        product : str, optional
+            CMEMS wind stream: ``'nrt'`` (default, near-real-time) or ``'my'``
+            (multi-year reprocessed). The near-real-time archive only covers the
+            recent period; use ``'my'`` for older periods.
         """
         filepath = f"{self.init.dict_folders['input']}domain_0{self.domain_number}/{filename}"
         file_exists = utils.verify_file(filepath)
 
         if not self.share_winds:
             if not file_exists or override:
-                self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime)
+                self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime, product=product)
             else:
                 print("\t CMDS wind data already exists, skipping download")
         else:
             if self.domain_number == 1:
                 if not file_exists or override:
-                    self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime)
+                    self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime, product=product)
                 else:
                     print("\t CMDS wind data already exists, skipping download")
             else:
