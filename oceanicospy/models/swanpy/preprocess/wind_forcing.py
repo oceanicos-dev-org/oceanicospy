@@ -87,8 +87,8 @@ class WindForcing:
         for idx,t in enumerate(time_to_write):
             file.write(t)
             file.write('\n')
-            u10_to_write=u10[idx]
-            v10_to_write=v10[idx]
+            u10_to_write=u10[idx,::-1,:] # the order in the latitude is reversed because higher lats are first
+            v10_to_write=v10[idx,::-1,:]
             file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
             file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
         file.close()
@@ -332,6 +332,7 @@ class WindForcing:
 
         if self.wind_info == None:
             raise ValueError(f'Wind information is not provided for domain {self.domain_number}.')
-
+        self.wind_info.update({"ini_wind_date":self.init.ini_date.strftime("%Y%m%d.%H%M%S"),
+                                      "end_wind_date":self.init.end_date.strftime("%Y%m%d.%H%M%S")})
         print (f'\n \t*** Adding/Editing winds information for domain {self.domain_number} in configuration file ***\n')
         utils.fill_files(f'{self.init.dict_folders["run"]}domain_0{self.domain_number}/run.swn',self.wind_info)

@@ -274,6 +274,7 @@ class WaterLevelForcing:
 
         if self.wl_info == None:
             raise ValueError(f'Water level information is not provided for domain {self.domain_number}.')
-
+        self.wl_info.update({"ini_wl_date":self.init.ini_date.strftime("%Y%m%d.%H%M%S"),
+                              "end_wl_date":self.init.end_date.strftime("%Y%m%d.%H%M%S")})
         print (f'\n \t*** Adding/Editing water level information for domain {self.domain_number} in configuration file ***\n')
         utils.fill_files(f'{self.init.dict_folders["run"]}domain_0{self.domain_number}/run.swn',self.wl_info)
