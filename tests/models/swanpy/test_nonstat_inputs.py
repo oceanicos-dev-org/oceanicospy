@@ -18,7 +18,6 @@ import xarray as xr
 
 from oceanicospy.models.swanpy.preprocess import WindForcing, WaterLevelForcing
 from oceanicospy.models.swanpy.preprocess._timing import nonstat_time_info, read_ascii_times
-from oceanicospy import utils
 
 TEMPLATE = Path(__file__).resolve().parents[3] / "data/model_config_templates/swan/run_base_nonstat.swn"
 
@@ -69,7 +68,7 @@ def test_era5_wind_written_south_to_north_with_time_info(case, era5_file):
     lines = (Path(case.dict_folders["input"]) / "domain_01" / "winds.wnd").read_text().splitlines()
     assert lines[0] == "20221002.0000"
     # first block: 3 rows of u (south first) then 3 rows of v
-    u_rows = [float(l.split()[0]) for l in lines[1:4]]
+    u_rows = [float(row.split()[0]) for row in lines[1:4]]
     assert u_rows == pytest.approx([12.3, 12.6, 12.9])
     assert [float(x) for x in lines[4].split()] == pytest.approx([-278.0, -278.3])
     # second time step starts after 1 + 6 lines

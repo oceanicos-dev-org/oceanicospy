@@ -66,6 +66,8 @@ class WindForcing:
             Full path where the downloaded CMDS file will be saved.
         format_localtime : bool, optional
             If True, formats the time in local time. Defaults to False.
+        product : str, optional
+            CMEMS wind stream: ``"nrt"`` (default) or ``"my"`` (multi-year).
         """
         download_cmds_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath,
                             format_localtime, product=product)
@@ -111,7 +113,12 @@ class WindForcing:
         self._write_wind_ascii(time, u10, v10, ascii_filename)
 
     @staticmethod
-    def _south_to_north(ds):
+    def _dim_name(ds, candidates):
+        """Return the first name in ``candidates`` that is a dimension of ``ds``, or None."""
+        return next((name for name in candidates if name in ds.dims), None)
+
+    @classmethod
+    def _south_to_north(cls, ds):
         """
         Order the dataset with latitude ascending (south to north) and longitude
         ascending (west to east).
@@ -121,16 +128,13 @@ class WindForcing:
         is the southern row. ERA5 delivers latitude in descending order, so
         without this step the field is read north-south mirrored.
         """
-        for name in ('latitude', 'lat'):
-            if name in ds.dims:
-                ds = ds.sortby(name)
-                break
-        else:
+        lat_name = cls._dim_name(ds, ('latitude', 'lat'))
+        if lat_name is None:
             raise ValueError('Wind dataset has no latitude dimension (latitude or lat).')
-        for name in ('longitude', 'lon'):
-            if name in ds.dims:
-                ds = ds.sortby(name)
-                break
+        ds = ds.sortby(lat_name)
+        lon_name = cls._dim_name(ds, ('longitude', 'lon'))
+        if lon_name is not None:
+            ds = ds.sortby(lon_name)
         return ds
 
     def _write_wind_ascii(self, time, u10, v10, ascii_filename):
@@ -145,8 +149,9 @@ class WindForcing:
             for idx, t in enumerate(time_to_write):
                 file.write(t)
                 file.write('\n')
-                file.write(pd.DataFrame(u10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-                file.write(pd.DataFrame(v10[idx]).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
+                for component in (u10[idx], v10[idx]):
+                    block = pd.DataFrame(component).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f')
+                    file.write(block.replace(',', ' '))
 
     def _wind_grid_info(self, nc_dir, nc_filename):
         """
@@ -159,11 +164,13 @@ class WindForcing:
         values per field and drift through the file. Longitudes follow the
         convention of the user's ``lon_ll_corner_wind`` (0-360 or -180-180).
         """
-        ds = self._south_to_north(xr.load_dataset(f'{nc_dir}{nc_filename}', engine='netcdf4'))
-        lat_name = 'latitude' if 'latitude' in ds.dims else 'lat'
-        lon_name = 'longitude' if 'longitude' in ds.dims else 'lon'
-        lat = ds[lat_name].values.astype(float)
-        lon = ds[lon_name].values.astype(float)
+        with xr.open_dataset(f'{nc_dir}{nc_filename}', engine='netcdf4') as ds:
+            lat_name = self._dim_name(ds, ('latitude', 'lat'))
+            lon_name = self._dim_name(ds, ('longitude', 'lon'))
+            if lat_name is None or lon_name is None:
+                raise ValueError('Wind dataset needs latitude and longitude dimensions.')
+            lat = np.sort(ds[lat_name].values.astype(float))
+            lon = np.sort(ds[lon_name].values.astype(float))
         user_lon = (self.wind_info or {}).get('lon_ll_corner_wind')
         if user_lon is not None and user_lon > 180:
             lon = np.where(lon < 0, lon + 360.0, lon)
