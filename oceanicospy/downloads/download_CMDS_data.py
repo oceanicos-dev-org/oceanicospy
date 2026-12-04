@@ -8,6 +8,17 @@ import shutil
 import gc
 import time
 
+#: CMEMS L4 hourly sea-surface wind datasets (0.125 deg) selectable in
+#: :meth:`CMDSDownloader.for_winds`. ``"nrt"`` is the near-real-time stream
+#: (WIND_GLO_PHY_L4_NRT_012_004), whose archive only keeps the recent period;
+#: ``"my"`` is the reprocessed multi-year stream (WIND_GLO_PHY_L4_MY_012_006),
+#: for past periods no longer covered by the near-real-time archive.
+CMDS_WIND_DATASETS = {
+    "nrt": "cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H",
+    "my": "cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H",
+}
+
+
 class CMDSDownloader:
     """
     Downloader for oceanographic data from the Copernicus Marine Data Store (CMDS).
@@ -353,13 +364,16 @@ class CMDSDownloader:
         output_path: str | Path,
         output_filename: str | None = None,
         file_format: str = "netcdf",
+        product: str = "nrt",
     ) -> "CMDSDownloader":
         """
         Create a :class:`CMDSDownloader` pre-configured for surface wind analysis.
 
-        Uses the CMEMS global near-real-time L4 wind dataset
-        ``cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H`` with variables
-        ``eastward_wind`` and ``northward_wind``.
+        Uses a CMEMS global L4 hourly wind dataset at 0.125 degrees with
+        variables ``eastward_wind`` and ``northward_wind``: the near-real-time
+        ``cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H`` (default) or the
+        multi-year reprocessed ``cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H``
+        (see :data:`CMDS_WIND_DATASETS`).
 
         Parameters
         ----------
@@ -384,14 +398,25 @@ class CMDSDownloader:
             Name of the output file (e.g. ``"winds_CMDS.nc"``).
         file_format : str, optional
             ``"netcdf"`` (default) or ``"zarr"``.
+        product : str, optional
+            ``"nrt"`` (default, near-real-time) or ``"my"`` (multi-year
+            reprocessed). Use ``"my"`` for periods older than the
+            near-real-time archive.
 
         Returns
         -------
         CMDSDownloader
             Instance configured for wind data.
+
+        Raises
+        ------
+        ValueError
+            If ``product`` is not one of the keys of :data:`CMDS_WIND_DATASETS`.
         """
+        if product not in CMDS_WIND_DATASETS:
+            raise ValueError(f"product must be one of {sorted(CMDS_WIND_DATASETS)}, got {product!r}")
         return cls(
-            dataset_id="cmems_obs-wind_glo_phy_nrt_l4_0.125deg_PT1H",
+            dataset_id=CMDS_WIND_DATASETS[product],
             variables=["eastward_wind", "northward_wind"],
             lon_min=lon_min,
             lon_max=lon_max,

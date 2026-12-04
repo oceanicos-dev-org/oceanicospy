@@ -1,9 +1,13 @@
 import xarray as xr
+import numpy as np
 import pandas as pd
 import glob as glob
 
 from .... import utils
 from ....utils.wind import download_era5_winds, download_cmds_winds
+from ._timing import nonstat_time_info, read_ascii_times
+
+WIND_TIME_FORMAT = '%Y%m%d.%H%M'
 
 class WindForcing:
     """
@@ -50,7 +54,7 @@ class WindForcing:
         """
         download_era5_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath, format_localtime)
 
-    def _download_CMDS(self, utc_offset_hours, filepath=None, format_localtime=False):
+    def _download_CMDS(self, utc_offset_hours, filepath=None, format_localtime=False, product="nrt"):
         """
         Download CMDS wind data for the specified region and time period.
 
@@ -62,8 +66,11 @@ class WindForcing:
             Full path where the downloaded CMDS file will be saved.
         format_localtime : bool, optional
             If True, formats the time in local time. Defaults to False.
+        product : str, optional
+            CMEMS wind stream: ``"nrt"`` (default) or ``"my"`` (multi-year).
         """
-        download_cmds_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath, format_localtime)
+        download_cmds_winds(self.wind_info, self.init.ini_date, self.init.end_date, utc_offset_hours, filepath,
+                            format_localtime, product=product)
 
     def _ERA5_nc_to_ascii(self,era5_filename,ascii_filename):
         """
@@ -77,21 +84,12 @@ class WindForcing:
         """
 
         ds_era5 = xr.load_dataset(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{era5_filename}',engine='netcdf4')
+        ds_era5 = self._south_to_north(ds_era5)
 
         v10 = ds_era5.variables['v10'].values
         u10 = ds_era5.variables['u10'].values
         time = pd.to_datetime(ds_era5.variables['valid_time'].values)
-        time_to_write = time.format(formatter=lambda x: x.strftime('%Y%m%d.%H%M'))
-
-        file = open(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}','w')
-        for idx,t in enumerate(time_to_write):
-            file.write(t)
-            file.write('\n')
-            u10_to_write=u10[idx]
-            v10_to_write=v10[idx]
-            file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-            file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-        file.close()
+        self._write_wind_ascii(time, u10, v10, ascii_filename)
 
     def _CMDS_nc_to_ascii(self,cmds_filename,ascii_filename):
         """
@@ -107,21 +105,92 @@ class WindForcing:
         """
 
         ds_cdms = xr.load_dataset(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{cmds_filename}',engine='netcdf4')
+        ds_cdms = self._south_to_north(ds_cdms)
 
         v10 = ds_cdms.variables['northward_wind'].values
         u10 = ds_cdms.variables['eastward_wind'].values
         time = pd.to_datetime(ds_cdms.variables['time'].values)
-        time_to_write = time.format(formatter=lambda x: x.strftime('%Y%m%d.%H%M'))
+        self._write_wind_ascii(time, u10, v10, ascii_filename)
 
-        file = open(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}','w')
-        for idx,t in enumerate(time_to_write):
-            file.write(t)
-            file.write('\n')
-            u10_to_write=u10[idx,::-1,:] # the order in the latitude is reversed because higher lats are first
-            v10_to_write=v10[idx,::-1,:]
-            file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-            file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-        file.close()
+    @staticmethod
+    def _dim_name(ds, candidates):
+        """Return the first name in ``candidates`` that is a dimension of ``ds``, or None."""
+        return next((name for name in candidates if name in ds.dims), None)
+
+    @classmethod
+    def _south_to_north(cls, ds):
+        """
+        Order the dataset with latitude ascending (south to north) and longitude
+        ascending (west to east).
+
+        The wind file is read by SWAN with ``idla = 3`` (the same layout as the
+        bathymetry, friction and water-level files): the first row of each field
+        is the southern row. ERA5 delivers latitude in descending order, so
+        without this step the field is read north-south mirrored.
+        """
+        lat_name = cls._dim_name(ds, ('latitude', 'lat'))
+        if lat_name is None:
+            raise ValueError('Wind dataset has no latitude dimension (latitude or lat).')
+        ds = ds.sortby(lat_name)
+        lon_name = cls._dim_name(ds, ('longitude', 'lon'))
+        if lon_name is not None:
+            ds = ds.sortby(lon_name)
+        return ds
+
+    def _write_wind_ascii(self, time, u10, v10, ascii_filename):
+        """
+        Write wind fields to a SWAN ASCII file: for each time step, one header
+        line with the date (``YYYYMMDD.HHMM``), then all x-components and then
+        all y-components, row by row from south to north.
+        """
+        filepath = f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}'
+        time_to_write = pd.DatetimeIndex(time).strftime(WIND_TIME_FORMAT)
+        with open(filepath, 'w') as file:
+            for idx, t in enumerate(time_to_write):
+                file.write(t)
+                file.write('\n')
+                for component in (u10[idx], v10[idx]):
+                    block = pd.DataFrame(component).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f')
+                    file.write(block.replace(',', ' '))
+
+    def _wind_grid_info(self, nc_dir, nc_filename):
+        """
+        Return the INPGRID WIND parameters of the grid actually written to the ASCII file.
+
+        The wind file holds the grid of the downloaded dataset, which is not the
+        grid requested in ``wind_info``: CMEMS delivers its native 0.125 deg grid,
+        while ERA5 is delivered interpolated to the requested spacing. If
+        ``INPGRID WIND`` declared another grid, SWAN would read the wrong number of
+        values per field and drift through the file. Longitudes follow the
+        convention of the user's ``lon_ll_corner_wind`` (0-360 or -180-180).
+        """
+        with xr.open_dataset(f'{nc_dir}{nc_filename}', engine='netcdf4') as ds:
+            lat_name = self._dim_name(ds, ('latitude', 'lat'))
+            lon_name = self._dim_name(ds, ('longitude', 'lon'))
+            if lat_name is None or lon_name is None:
+                raise ValueError('Wind dataset needs latitude and longitude dimensions.')
+            lat = np.sort(ds[lat_name].values.astype(float))
+            lon = np.sort(ds[lon_name].values.astype(float))
+        user_lon = (self.wind_info or {}).get('lon_ll_corner_wind')
+        if user_lon is not None and user_lon > 180:
+            lon = np.where(lon < 0, lon + 360.0, lon)
+        elif user_lon is not None and user_lon < 0:
+            lon = np.where(lon > 180, lon - 360.0, lon)
+        info = {}
+        for coord, key in ((lon, 'x'), (lat, 'y')):
+            steps = np.diff(coord)
+            if len(coord) < 2 or not np.allclose(steps, steps[0], rtol=1e-4, atol=1e-6):
+                raise ValueError(f'Wind dataset {key}-coordinate must be regular with at least two points.')
+            info[f'n{key}_wind'] = len(coord) - 1
+            info[f'd{key}_wind'] = round(float(steps[0]), 6)
+        info['lon_ll_corner_wind'] = round(float(lon[0]), 6)
+        info['lat_ll_corner_wind'] = round(float(lat[0]), 6)
+        return info
+
+    def _wind_time_info(self, ascii_dir, ascii_filename):
+        """Return the NONSTAT parameters (start, step, end) of a written wind file."""
+        times = read_ascii_times(f'{ascii_dir}{ascii_filename}', WIND_TIME_FORMAT)
+        return nonstat_time_info(times, 'wind')
 
     def get_winds_from_ERA5(self,utc_offset_hours,filename='winds_era5.nc',format_localtime=False,override=False):
         """
@@ -159,7 +228,7 @@ class WindForcing:
             else:
                     print("\t ERA5 wind data already exists in domain 1, skipping download")
 
-    def get_winds_from_CMDS(self,utc_offset_hours,filename='winds_cmds.nc',format_localtime=False,override=False):
+    def get_winds_from_CMDS(self,utc_offset_hours,filename='winds_cmds.nc',format_localtime=False,override=False,product='nrt'):
         """
         Download CMDS wind data for the current domain, or skip if already present.
 
@@ -177,19 +246,23 @@ class WindForcing:
             If True, formats the time in local time. Defaults to False.
         override : bool, optional
             If True, re-downloads the file even if it already exists. Defaults to False.
+        product : str, optional
+            CMEMS wind stream: ``'nrt'`` (default, near-real-time) or ``'my'``
+            (multi-year reprocessed). The near-real-time archive only covers the
+            recent period; use ``'my'`` for older periods.
         """
         filepath = f"{self.init.dict_folders['input']}domain_0{self.domain_number}/{filename}"
         file_exists = utils.verify_file(filepath)
 
         if not self.share_winds:
             if not file_exists or override:
-                self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime)
+                self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime, product=product)
             else:
                 print("\t CMDS wind data already exists, skipping download")
         else:
             if self.domain_number == 1:
                 if not file_exists or override:
-                    self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime)
+                    self._download_CMDS(utc_offset_hours, filepath=filepath, format_localtime=format_localtime, product=product)
                 else:
                     print("\t CMDS wind data already exists, skipping download")
             else:
@@ -240,6 +313,8 @@ class WindForcing:
                 self.wind_info.update({"winds_file":f"../../input/domain_0{self.domain_number}/winds.wnd"})
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
+            self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
+            self.wind_info.update(self._wind_grid_info(origin_domain_dir, era5_filename))
             return self.wind_info
         return None
 
@@ -287,7 +362,8 @@ class WindForcing:
                 self.wind_info.update({"winds_file":f"../../input/domain_0{self.domain_number}/winds.wnd"})
             else:
                 self.wind_info.update({"winds_file":f"../../input/domain_01/winds.wnd"})
-
+            self.wind_info.update(self._wind_time_info(origin_domain_dir, ascii_filename))
+            self.wind_info.update(self._wind_grid_info(origin_domain_dir, cdms_filename))
             return self.wind_info
 
     def use_constant_wind(self,wind_speed,wind_dir):

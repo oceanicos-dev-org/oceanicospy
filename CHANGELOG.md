@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `CMDSDownloader.for_winds`, `download_cmds_winds` and `swanpy.WindForcing.get_winds_from_CMDS`
+  accept `product="nrt"` (default) or `"my"` to download the multi-year reprocessed CMEMS L4
+  wind (`cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H`) for periods older than the
+  near-real-time archive
+
+### Fixed
+
+- swanpy non-stationary runs read wind and water level as non-stationary inputs: the template
+  adds `NONSTAT` to `INP WIND` / `INP WLEV` and one header line per time step to `READ`
+  (`nhedvec` only for the wind vector); before, SWAN used the first field for the whole run
+- swanpy wind fields are written south to north, matching `idla = 3`; ERA5 was read
+  north-south mirrored
+- swanpy declares the `INPGRID WIND` grid of the data actually written (CMEMS is delivered on
+  its native 0.125 deg grid, not on the requested spacing)
+- swanpy stops with a clear error if the water level has missing values in the simulation window
+- `DatetimeIndex.format`, removed in pandas 2, replaced by `strftime` in the wind writers
+
 ## [0.1.0][0.1.0] - 2026-05-15
 
 ### Changed
