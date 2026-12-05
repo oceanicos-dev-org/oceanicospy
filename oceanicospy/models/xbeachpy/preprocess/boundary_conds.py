@@ -106,9 +106,15 @@ class BoundaryConditions:
         transformations:
 
         - **number of locations**: rewrites the location count to ``1`` and retains
-          only the coordinate line that matches ``(lon, lat)``.
-        - **number of directions**: reads the following 36 direction values and
-          offsets each by 270 degrees to convert from SWAN's convention to XBeach's.
+          only the coordinate line that matches ``(lon, lat)``. Exactly as many
+          coordinate lines as the original count are consumed, so the lines of the
+          other locations do not leak into the rest of the header.
+        - **number of directions**: copies the direction values in the file's own
+          order, which is the order of the energy columns because the dataset is
+          read with ``dirorder=False``. No offset is applied unless
+          ``self.direction_corrector`` is ``True`` (legacy ``+270``); SWAN writes
+          nautical directions (``NDIR``), which is what XBeach assumes for
+          ``wbctype = swan``.
 
         Parameters
         ----------
@@ -130,28 +136,42 @@ class BoundaryConditions:
         The function stops reading ``forigin`` as soon as the ``'date and time'``
         line is found, leaving the file cursor positioned immediately after that
         line so that the caller can continue reading the spectral data.
+
+        Raises
+        ------
+        ValueError
+            If no coordinate line in the locations block matches ``(lon, lat)``.
         """
         while True:
             line = forigin.readline()
             if 'date and time' in line:
                 break
-            # If the line contains the number of locations, we need to rewrite it to 1 
-            # and find the matching location line
-            elif 'number of locations' in line: 
+            # Rewrite the location count to 1 and keep only the matching coordinate
+            # line. Read exactly as many coordinate lines as the original count, so
+            # the lines of the other locations are consumed and do not leak into the
+            # header. Coordinates are compared with a tolerance because the file
+            # stores them with 6 decimals and the dataset may hold them as float32.
+            elif 'number of locations' in line:
+                n_locations = int(line.split()[0])
                 line = re.sub(r'\d+', "1", line)
-                next_line = forigin.readline()
-                while next_line.strip().isalpha() == False:
-                    next_line_list = [float(x) for x in next_line.split('   ') if x]
-                    if (lon in next_line_list) and (lat in next_line_list):
-                        line += next_line
-                        break
+                matched_line = None
+                for _ in range(n_locations):
                     next_line = forigin.readline()
-                fdest.write(line)
+                    coords = [float(x) for x in next_line.split()]
+                    if matched_line is None and np.allclose(coords, [float(lon), float(lat)], atol=1e-5):
+                        matched_line = next_line
+                if matched_line is None:
+                    raise ValueError(
+                        f"No location in the SWAN spectra file matches ({float(lon)}, {float(lat)})."
+                    )
+                fdest.write(line + matched_line)
 
-            # if the line contains the number of directions, we need to read the following 36 lines 
-            # and add 270 to each direction value
+            # Copy the direction values in the file's own order (the order of the
+            # energy columns, since the dataset is read with dirorder=False). The
+            # legacy +270 offset is only applied if direction_corrector is True.
             elif 'number of directions' in line:
-                for _ in range(36):
+                n_directions = int(line.split()[0])
+                for _ in range(n_directions):
                     next_line = forigin.readline()
                     if self.direction_corrector:
                         line = line + str(float(next_line) + 270) + '\n'

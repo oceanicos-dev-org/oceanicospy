@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its native 0.125 deg grid, not on the requested spacing)
 - swanpy stops with a clear error if the water level has missing values in the simulation window
 - `DatetimeIndex.format`, removed in pandas 2, replaced by `strftime` in the wind writers
+- xbeachpy `.sp2` headers keep only the selected location: the other coordinate lines of the
+  SWAN `LONLAT` block no longer leak into the header, and a location that is not in the file
+  raises a `ValueError`; the number of directions is read from the file instead of fixed at 36
 
 ## [0.1.0][0.1.0] - 2026-05-15
 
