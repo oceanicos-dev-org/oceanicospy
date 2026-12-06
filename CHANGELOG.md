@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - xbeachpy `.sp2` headers keep only the selected location: the other coordinate lines of the
   SWAN `LONLAT` block no longer leak into the header, and a location that is not in the file
   raises a `ValueError`; the number of directions is read from the file instead of fixed at 36
+- xbeachpy `BoundaryConditions.spectra_from_swan` raises a `ValueError` when `point_indexes` is
+  given with `is_spatial_varying=False` and the SWAN file holds several sites; before, the
+  indexes were ignored and the boundary silently took the first site of the file
 
 ## [0.1.0][0.1.0] - 2026-05-15
 

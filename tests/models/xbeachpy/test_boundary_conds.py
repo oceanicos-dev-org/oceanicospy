@@ -183,3 +183,42 @@ class TestSpectraFromSwanLocationsBlock:
         with open(swan_file) as forigin, open(Path(fake_init.dict_folders["run"]) / "bad.sp2", "w") as fdest:
             with pytest.raises(ValueError, match="No location"):
                 bc._write_sp2_header(forigin, fdest, LON + 1.0, LAT)
+
+
+class TestSpectraFromSwanPointSelection:
+    def test_point_indexes_without_spatial_varying_raises(self, fake_init):
+        # point_indexes is only applied to spatially varying boundaries; with a
+        # multi-site file the run must stop instead of silently using site 0.
+        bc = BoundaryConditions(init=fake_init)
+        with pytest.raises(ValueError, match="is_spatial_varying=True"):
+            bc.spectra_from_swan(input_filename="SpecSWAN.out", location_points=[(0, 0)], point_indexes=[1])
+
+    def test_spatial_varying_selects_requested_site(self, fake_init):
+        bc = BoundaryConditions(init=fake_init, is_spatial_varying=True)
+        bc.spectra_from_swan(input_filename="SpecSWAN.out", location_points=[(0, 0)], point_indexes=[1])
+
+        bounds_dir = Path(fake_init.dict_folders["run"]) / "bounds_conds"
+        assert sorted(p.name for p in bounds_dir.glob("point_*")) == ["point_0"]
+        assert bc.dict_boundaries["bcfilepath"] == "bounds_conds/loclist.txt"
+
+        lines = (bounds_dir / "point_0" / "spec_time0_point0.sp2").read_text().splitlines()
+        loc_idx = next(i for i, l in enumerate(lines) if "number of locations" in l)
+        lon, lat = (float(x) for x in lines[loc_idx + 1].split())
+        assert (lon, lat) == pytest.approx((LON2, LAT2))
+
+    def test_single_site_file_without_spatial_varying(self, fake_init):
+        # A SWAN file with a single site (read by wavespectra with lat/lon dims
+        # and no "site" dimension) keeps working without is_spatial_varying.
+        swan_file = Path(fake_init.dict_folders["input"]) / "SpecSWAN.out"
+        text = swan_file.read_text()
+        text = text.replace("     2                                  number of locations",
+                            "     1                                  number of locations")
+        text = text.replace(f"  {LON2:.6f}   {LAT2:.6f}\n", "").replace("NODATA\n", "")
+        swan_file.write_text(text)
+
+        bc = BoundaryConditions(init=fake_init)
+        bc.spectra_from_swan(input_filename="SpecSWAN.out", location_points=[(0, 0)], point_indexes=[0])
+
+        sp2_path = Path(fake_init.dict_folders["run"]) / "bounds_conds" / "point_0" / "spec_time0_point0.sp2"
+        _, peak_dir = _read_generated_sp2(sp2_path)
+        assert peak_dir == pytest.approx(ENERGY_DIR)

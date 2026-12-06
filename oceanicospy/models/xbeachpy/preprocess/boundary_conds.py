@@ -336,8 +336,16 @@ class BoundaryConditions:
             ``init.dict_folders["input"]``.  Must be readable by
             :func:`wavespectra.read_swan`.
         point_indexes : array-like of int, optional
-            Indices of the sites within the SWAN output to use as boundary
-            locations.  When ``None``, all sites present in the file are used.
+            Zero-based indices of the sites within the SWAN output to use as
+            boundary locations.  Only applied when ``is_spatial_varying=True``.
+            When ``None``, all sites present in the file are used.
+
+        Raises
+        ------
+        ValueError
+            If a spatially varying boundary lacks ``location_points`` or
+            ``point_indexes``, or if ``point_indexes`` is given for a non
+            spatially varying boundary and the file holds several sites.
 
         Notes
         -----
@@ -351,6 +359,16 @@ class BoundaryConditions:
             raise ValueError("Spatially varying boundary conditions require both 'location_points' and 'point_indexes' to be provided.")
 
         self.dataset = self._load_dataset(input_filename, point_indexes)
+        # point_indexes is only applied to spatially varying boundaries. Stop here
+        # instead of silently using the first site when it is given for a
+        # non spatially varying boundary and the file holds several sites.
+        if (not self.is_spatial_varying and point_indexes is not None
+                and "site" in self.dataset.dims and self.dataset.sizes["site"] > 1):
+            raise ValueError(
+                "'point_indexes' is only applied when is_spatial_varying=True; the SWAN file holds "
+                f"{self.dataset.sizes['site']} sites and the boundary would use the first one. "
+                "Create BoundaryConditions with is_spatial_varying=True to select the site(s)."
+            )
         self.data_spectra = self.dataset.efth
         try:
             self.number_spectrum_locs = len(self.dataset.site)
