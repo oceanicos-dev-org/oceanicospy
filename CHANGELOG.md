@@ -39,8 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the target longitude to the convention of the NetCDF file; before, a -180..180 file with a
   negative target longitude silently used the eastern edge of the grid. Points outside the grid
   and missing values raise a `ValueError`
-- xbeachpy wind files count time from the simulation start (`ini_date`) and raise
+- xbeachpy wind and water-level files count time from the simulation start (`ini_date`) and raise
   if the series starts after it or ends before `end_date`; before, time 0 was the first sample
+- xbeachpy water-level gaps in the simulation window (UHSLC and CECOLDO) are written as `nan`
+  instead of an empty field, which left lines with the time only, and raise a warning;
+  `interpolate_gaps=True` fills them by linear interpolation in time
+- xbeachpy `convert_data_from_CECOLDO` registers the file it writes instead of a fixed
+  `sealevel.txt`
 
 ## [0.1.0][0.1.0] - 2026-05-15
 

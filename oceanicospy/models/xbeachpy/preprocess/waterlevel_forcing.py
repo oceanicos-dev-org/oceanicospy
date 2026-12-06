@@ -1,3 +1,5 @@
+import warnings
+
 import pandas as pd
 import numpy as np
 import glob as glob
@@ -7,6 +9,7 @@ from scipy.signal import detrend
 
 from .... import utils
 from ....utils.waterlevel import download_uhslc_waterlevel, load_uhslc_waterlevel
+from ._timing import seconds_since_start
 
 
 class WaterLevelForcing:
@@ -63,6 +66,7 @@ class WaterLevelForcing:
         UHSLC_dataframe: pd.DataFrame,
         ascii_filename: str,
         detrend_wl: bool = False,
+        interpolate_gaps: bool = False,
     ) -> None:
         """
         Convert a UHSLC water-level DataFrame to XBeach ASCII format.
@@ -91,10 +95,20 @@ class WaterLevelForcing:
             ``depth[m]`` column after the datum correction.  ``NaN`` gaps are
             excluded from the detrending and reinserted afterwards.
             Default is ``False``.
+        interpolate_gaps : bool, optional
+            If ``True``, fill missing values in the simulation window by linear
+            interpolation in time. If ``False`` (default), they are kept and
+            written as ``nan``. A warning is issued in both cases.
 
         Returns
         -------
         None
+
+        Raises
+        ------
+        ValueError
+            If the simulation window has no valid value, or the series starts
+            after ``ini_date`` or ends before ``end_date``.
         """
         df = UHSLC_dataframe.copy()
         input_dir = Path(self.init.dict_folders["input"])
@@ -112,11 +126,14 @@ class WaterLevelForcing:
         self.dataset = df
         self.dataset_filtered = df.loc[
             (df.index >= self.init.ini_date) & (df.index <= self.init.end_date)
-        ]
+        ].copy()
+        self.dataset_filtered["depth[m]"] = self._handle_gaps(
+            self.dataset_filtered["depth[m]"], interpolate_gaps
+        )
 
-        time_to_write = (
-            self.dataset_filtered.index - self.dataset_filtered.index[0]
-        ).total_seconds().astype(int).tolist()
+        time_to_write = seconds_since_start(
+            self.dataset_filtered.index, self.init.ini_date, self.init.end_date, "Water level"
+        )
 
         df_to_save = pd.DataFrame(
             {"Time": time_to_write, "water_level[m]": self.dataset_filtered["depth[m]"]},
@@ -125,9 +142,11 @@ class WaterLevelForcing:
 
         df_to_save["water_level[m]"] = df_to_save["water_level[m]"].round(3)
 
+        # na_rep keeps two fields per line; the default empty field leaves a
+        # line with the time only.
         df_to_save.to_csv(
             input_dir / ascii_filename,
-            sep=" ", header=False, index=False,
+            sep=" ", header=False, index=False, na_rep="nan",
         )
 
     def get_waterlevel_from_UHSLC(self, station_id, override=False):
@@ -161,7 +180,7 @@ class WaterLevelForcing:
         print("\t UHSLC water level data already exists, skipping download")
         return load_uhslc_waterlevel(station_id, filepath)
 
-    def write_UHSLC_ascii(self, UHSLC_dataframe, ascii_filename, detrend_wl=False):
+    def write_UHSLC_ascii(self, UHSLC_dataframe, ascii_filename, detrend_wl=False, interpolate_gaps=False):
         """
         Convert UHSLC water-level data to XBeach ASCII format and deploy it.
 
@@ -179,6 +198,10 @@ class WaterLevelForcing:
         detrend_wl : bool, optional
             If ``True``, detrend the water-level signal before writing.
             Defaults to ``False``.
+        interpolate_gaps : bool, optional
+            If ``True``, fill missing values in the simulation window by linear
+            interpolation in time; if ``False`` (default), keep them as ``nan``.
+            A warning is issued in both cases.
 
         Returns
         -------
@@ -189,7 +212,7 @@ class WaterLevelForcing:
         input_dir = self.init.dict_folders["input"]
         run_dir = self.init.dict_folders["run"]
 
-        self._UHSLC_csv_to_ascii(UHSLC_dataframe, ascii_filename, detrend_wl)
+        self._UHSLC_csv_to_ascii(UHSLC_dataframe, ascii_filename, detrend_wl, interpolate_gaps)
         print('\t UHSLC water level data converted to ASCII format and saved as', ascii_filename)
 
         utils.deploy_input_file(ascii_filename, input_dir, run_dir, self.use_link)
@@ -199,7 +222,7 @@ class WaterLevelForcing:
         else:
             self.wl_info = {"sealevelfilepath": ascii_filename}
 
-    def convert_data_from_CECOLDO(self, output_filename, input_filename=None):
+    def convert_data_from_CECOLDO(self, output_filename, input_filename=None, interpolate_gaps=False):
         """
         Convert CECOLDO tide-gauge data to XBeach water-level format.
 
@@ -214,17 +237,23 @@ class WaterLevelForcing:
         input_filename : str or None, optional
             Name of the CECOLDO tab-separated file in the input folder.
             Defaults to ``self.input_filename`` when ``None``.
+        interpolate_gaps : bool, optional
+            If ``True``, fill missing values in the simulation window by linear
+            interpolation in time; if ``False`` (default), keep them as ``nan``.
+            A warning is issued in both cases.
 
         Raises
         ------
         ValueError
-            If no input filename is available (neither passed nor set at init).
+            If no input filename is available (neither passed nor set at init),
+            if the simulation window has no valid value, or if the series starts
+            after ``ini_date`` or ends before ``end_date``.
 
         Returns
         -------
         dict
             Dictionary with key ``'sealevelfilepath'`` set to
-            ``'sealevel.txt'``.
+            *output_filename*.
         """
         if input_filename is None:
             input_filename = self.input_filename
@@ -251,13 +280,15 @@ class WaterLevelForcing:
             (data_cecoldo.index >= self.init.ini_date) &
             (data_cecoldo.index <= self.init.end_date)
         ]
+        data_cecoldo = data_cecoldo.copy()
+        data_cecoldo['Nivel_mar [m]'] = self._handle_gaps(data_cecoldo['Nivel_mar [m]'], interpolate_gaps)
         data_cecoldo['Nivel_mar [m]'] = (
             data_cecoldo['Nivel_mar [m]'] - np.nanmean(data_cecoldo['Nivel_mar [m]'])
         )
 
-        time_to_write = (
-            data_cecoldo.index - data_cecoldo.index[0]
-        ).total_seconds().astype(int).tolist()
+        time_to_write = seconds_since_start(
+            data_cecoldo.index, self.init.ini_date, self.init.end_date, "Water level"
+        )
         df_to_save = pd.DataFrame(
             {'time [s]': time_to_write, 'sealevel': data_cecoldo['Nivel_mar [m]']},
             index=None,
@@ -265,10 +296,49 @@ class WaterLevelForcing:
         df_to_save = df_to_save.round(3)
         df_to_save.to_csv(
             f'{self.init.dict_folders["run"]}{output_filename}',
-            sep='\t', header=None, index=None,
+            sep='\t', header=None, index=None, na_rep='nan',
         )
 
-        self.wl_info = {'sealevelfilepath': 'sealevel.txt'}
+        self.wl_info = {'sealevelfilepath': output_filename}
+
+    def _handle_gaps(self, series, interpolate_gaps):
+        """
+        Warn about missing water levels in the simulation window and optionally fill them.
+
+        Parameters
+        ----------
+        series : pandas.Series
+            Water level with a datetime index, clipped to the simulation window.
+        interpolate_gaps : bool
+            If ``True``, fill the gaps by linear interpolation in time (gaps at
+            the ends take the nearest valid value). If ``False``, keep them.
+
+        Returns
+        -------
+        pandas.Series
+            The series, with the gaps filled if ``interpolate_gaps`` is ``True``.
+
+        Raises
+        ------
+        ValueError
+            If the series has no valid value.
+        """
+        gaps = series.index[series.isna()]
+        if len(gaps) == 0:
+            return series
+        if len(gaps) == len(series):
+            raise ValueError(
+                f"Water level has no valid value between {self.init.ini_date} and {self.init.end_date}."
+            )
+        listed = ", ".join(str(t) for t in gaps[:5]) + (", ..." if len(gaps) > 5 else "")
+        if interpolate_gaps:
+            warnings.warn(f"Water level: {len(gaps)} missing values filled by linear interpolation ({listed}).")
+            return series.interpolate(method="time", limit_direction="both")
+        warnings.warn(
+            f"Water level: {len(gaps)} missing values written as 'nan' ({listed}). "
+            "XBeach does not handle NaN water levels; use interpolate_gaps=True to fill them."
+        )
+        return series
 
     def constant_from_CECOLDO(self, input_filename=None):
         """
