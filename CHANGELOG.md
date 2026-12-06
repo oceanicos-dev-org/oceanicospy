@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accept `product="nrt"` (default) or `"my"` to download the multi-year reprocessed CMEMS L4
   wind (`cmems_obs-wind_glo_phy_my_l4_0.125deg_PT1H`) for periods older than the
   near-real-time archive
+- `xbeachpy.WindForcing.get_winds_from_CMDS` accepts the same `product` argument
+- `xbeachpy.WindForcing.write_ERA5_ascii` / `write_CMDS_ascii` default to the NetCDF file prepared
+  by `get_winds_from_*` (the `_localtime` file when `format_localtime=True`) and raise if another
+  file is given
 
 ### Fixed
 
@@ -31,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - xbeachpy `BoundaryConditions.spectra_from_swan` raises a `ValueError` when `point_indexes` is
   given with `is_spatial_varying=False` and the SWAN file holds several sites; before, the
   indexes were ignored and the boundary silently took the first site of the file
+- xbeachpy wind files are interpolated bilinearly (u and v) at the target point, after bringing
+  the target longitude to the convention of the NetCDF file; before, a -180..180 file with a
+  negative target longitude silently used the eastern edge of the grid. Points outside the grid
+  and missing values raise a `ValueError`
+- xbeachpy wind files count time from the simulation start (`ini_date`) and raise
+  if the series starts after it or ends before `end_date`; before, time 0 was the first sample
 
 ## [0.1.0][0.1.0] - 2026-05-15
 
