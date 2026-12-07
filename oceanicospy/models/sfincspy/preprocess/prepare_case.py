@@ -57,10 +57,17 @@ class SfincsCaseBuilder:
     >>> builder.bathy.setup_bathy(zmin_active=-4, zmax_bounds=-2)
     >>> builder.friction.setup_uniform(manning_land=0.04, manning_sea=0.02)
     >>> builder.waterlevel.from_dataframe(df_tide, column_name="depth[m]", x_bnd=x_bnd, y_bnd=y_bnd)
-    >>> builder.waves.from_xbeach(nc_path="xbeach_output.nc", point_index=0)
     >>> builder.wind.from_era5_nc(nc_path=local_era5_nc)
     >>> builder.precipitation.uniform(rain_series)  # mm/h
     >>> builder.write()
+
+    With waves, the XBeach point output sets both the boundary level and
+    the incoming infragravity waves, in place of ``builder.waterlevel``:
+
+    >>> builder.waves.from_xbeach(
+    ...     nc_path="xboutput.nc", xbeach_start="2025-06-17 22:00",
+    ...     x_bnd=x_bnd, y_bnd=y_bnd, point_index=0,
+    ... )
 
     The same case on a coarse grid with subgrid tables only adds one call,
     after the roughness:
