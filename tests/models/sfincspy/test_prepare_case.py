@@ -27,12 +27,16 @@ def _write_topobathy(path):
         dst.write(z, 1)
 
 
-def _write_xbeach_nc(path, hours=30):
-    t = np.arange(hours) * 3600.0
-    zs = (0.5 + 0.2 * np.sin(np.arange(hours))).reshape(hours, 1, 1)
+def _write_xbeach_nc(path, hours=26, dt=2.0):
+    """XBeach point output (zs, hh, u) at one point: tide plus a 100 s wave."""
+    t = np.arange(0.0, hours * 3600 + dt, dt)
+    zs = 0.5 + 0.15 * np.sin(2 * np.pi * t / 44712) + 0.1 * np.cos(2 * np.pi * t / 100)
+    hh = 3.0 + zs
+    u = np.sqrt(9.81 / hh) * (zs - zs.mean())
     xr.Dataset(
-        {"zs": (("globaltime", "ny", "nx"), zs)},
-        coords={"globaltime": t, "globalx": (("ny", "nx"), [[0.0]]), "pointx": ("points", [0.0])},
+        {f"point_{k}": (("pointtime", "points"), v[:, None])
+         for k, v in {"zs": zs, "hh": hh, "u": u}.items()},
+        coords={"pointtime": t, "pointx": ("points", [0.0])},
     ).to_netcdf(path)
 
 
@@ -60,12 +64,12 @@ class TestSfincsCaseBuilderEndToEnd:
         b.friction.setup_uniform(manning_land=0.04, manning_sea=0.02)
 
         idx = pd.date_range("2024-01-01", periods=30, freq="h")
-        tide = pd.DataFrame({"depth[m]": 0.5 + 0.15 * np.sin(np.arange(30) / 6)}, index=idx)
-        b.waterlevel.from_dataframe(tide, column_name="depth[m]", x_bnd=1005, y_bnd=1010)
 
         nc = Path(init.dict_folders["input"]) / "xb.nc"
         _write_xbeach_nc(nc)
-        b.waves.from_xbeach(str(nc), point_index=0)
+        b.waves.from_xbeach(
+            str(nc), xbeach_start="2023-12-31 23:00", x_bnd=1005, y_bnd=1010, point_index=0,
+        )
         b.precipitation.uniform(pd.Series(np.linspace(0, 5, 30), index=idx))
 
         b.write()

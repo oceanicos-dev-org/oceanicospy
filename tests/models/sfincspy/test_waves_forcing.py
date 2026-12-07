@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,160 +11,207 @@ from oceanicospy.models.sfincspy.preprocess.gridmaker import GridMaker  # noqa: 
 from oceanicospy.models.sfincspy.preprocess.waves_forcing import WavesForcing  # noqa: E402
 
 
+# The grid has no water-level boundary cells; WaterLevelForcing warns about it.
+pytestmark = pytest.mark.filterwarnings("ignore:The model has no water-level boundary cells")
+
 GRID_KWARGS = dict(
     x0=423966, y0=1389496, dx=15, dy=15, mmax=75, nmax=65, rotation=38, epsg=32617,
 )
+X_BND, Y_BND = 424066.0, 1389596.0
+G = 9.81
+DEPTH = 3.5          # mean water depth at the XBeach point (m)
+MEAN_LEVEL = 0.6     # slow mean level (m)
+TIDE_AMP, TIDE_PERIOD = 0.25, 12.42 * 3600
+IN_AMP, IN_PERIOD = 0.20, 100.0      # incoming infragravity wave
+OUT_AMP, OUT_PERIOD = 0.10, 140.0    # reflected infragravity wave
+SW_AMP, SW_PERIOD = 0.30, 10.0       # short waves
+XBEACH_START = pd.Timestamp("2025-06-18 05:30")
+
 
 @pytest.fixture
 def model(tmp_path):
     m = SfincsModel(root=str(tmp_path / "run"), mode="w+")
     GridMaker(m).setup_grid(**GRID_KWARGS)
-    m.setup_config(tref="20250618 000000", tstart="20250618 060000", tstop="20250618 180000")
+    m.setup_config(tref="20250618 000000", tstart="20250618 060000", tstop="20250618 080000")
     return m
 
 
-def _write_synthetic_xbeach_nc(path, n_time=48, mean_before=1.0, mean_after=3.0, split=24, amp=0.2):
-    """A minimal XBeach-shaped netCDF with 'zs' and 'H', one spatial point,
-    where the mean level shifts partway through - used to check that the
-    demeaning happens on the *cropped* window, not the whole series."""
-    time = np.arange(n_time) * 3600.0  # seconds, hourly
-    zs = np.where(
-        np.arange(n_time) < split,
-        mean_before + amp * np.sin(np.arange(n_time)),
-        mean_after + amp * np.sin(np.arange(n_time)),
-    ).reshape(n_time, 1, 1)
-    H = np.abs(amp * np.sin(np.arange(n_time))).reshape(n_time, 1, 1) + 0.05
+def _components(t):
+    """Slow level, incoming and reflected infragravity waves and short waves."""
+    slow = MEAN_LEVEL + TIDE_AMP * np.sin(2 * np.pi * t / TIDE_PERIOD)
+    eta_in = IN_AMP * np.cos(2 * np.pi * t / IN_PERIOD)
+    eta_out = OUT_AMP * np.cos(2 * np.pi * t / OUT_PERIOD + 1.0)
+    eta_sw = SW_AMP * np.cos(2 * np.pi * t / SW_PERIOD)
+    return slow, eta_in, eta_out, eta_sw
 
+
+def _write_point_nc(path, duration=3 * 3600, dt=1.0, variables=("zs", "hh", "u"),
+                    hh_offset=0.0, time_s=None):
+    """XBeach-shaped point output with linear long waves.
+
+    Incoming waves have u = +sqrt(g/h) * eta and outgoing waves
+    u = -sqrt(g/h) * eta (u positive onshore). Short waves travel onshore.
+    """
+    t = np.arange(0.0, duration + dt, dt) if time_s is None else np.asarray(time_s)
+    slow, eta_in, eta_out, eta_sw = _components(t)
+    zs = slow + eta_in + eta_out + eta_sw
+    hh = np.maximum(DEPTH + zs + hh_offset, 0.01)  # XBeach depths are never negative
+    u = np.sqrt(G / hh) * (eta_in - eta_out + eta_sw)
+    data = {"zs": zs, "hh": hh, "u": u}
     ds = xr.Dataset(
-        {
-            "zs": (("globaltime", "ny", "nx"), zs),
-            "H": (("globaltime", "ny", "nx"), H),
-        },
-        coords={
-            "globaltime": time,
-            "globalx": (("ny", "nx"), np.array([[0.0]])),
-            "pointx": ("points", np.array([0.0])),
-        },
+        {f"point_{v}": (("pointtime", "points"), data[v][:, None]) for v in variables},
+        coords={"pointtime": t, "pointx": ("points", [0.0]), "pointy": ("points", [0.0])},
     )
     ds.to_netcdf(path)
+    return t
 
 
-class TestFromXbeach:
-    def test_raises_keyerror_when_zs_missing(self, model, tmp_path):
-        nc_path = tmp_path / "no_zs.nc"
-        ds = xr.Dataset(
-            {"H": (("globaltime", "ny", "nx"), np.zeros((5, 1, 1)))},
-            coords={
-                "globaltime": np.arange(5) * 3600.0,
-                "globalx": (("ny", "nx"), np.array([[0.0]])),
-                "pointx": ("points", np.array([0.0])),
-            },
-        )
-        ds.to_netcdf(nc_path)
-
-        waves = WavesForcing(model)
-        with pytest.raises(KeyError):
-            waves.from_xbeach(str(nc_path))
-
-    def test_output_oscillates_around_zero_over_cropped_window(self, model, tmp_path):
-        # tstart=06:00, tstop=18:00 on 2025-06-18, tref=2025-06-18 00:00 ->
-        # cropped window is hours 6-18, entirely in the "mean_after" half
-        # (split=24h in) - so this alone doesn't test the crop-before-mean
-        # rule yet; the next test does that explicitly with a tighter split.
-        nc_path = tmp_path / "xbeach.nc"
-        _write_synthetic_xbeach_nc(nc_path, n_time=48, mean_before=1.0, mean_after=3.0, split=24)
-
-        waves = WavesForcing(model)
-        out_path = waves.from_xbeach(str(nc_path))
-
-        written = pd.read_csv(out_path, sep=" ", header=None, names=["time", "bzi"])
-        assert abs(written["bzi"].mean()) < 1e-6
-        # unlike H (always >= 0), bzi must cross zero
-        assert (written["bzi"] > 0).any() and (written["bzi"] < 0).any()
-
-    def test_mean_is_computed_on_cropped_window_not_full_series(self, model, tmp_path):
-        # Model window is hours 6-18. Put a mean shift exactly at hour 12
-        # (mid-window): if the code demeaned over the FULL 48h series first,
-        # the cropped output would NOT be centered on zero, since the full
-        # series mean is dominated by hours outside [6,18].
-        nc_path = tmp_path / "xbeach_shift.nc"
-        _write_synthetic_xbeach_nc(nc_path, n_time=48, mean_before=0.0, mean_after=10.0, split=12)
-
-        waves = WavesForcing(model)
-        out_path = waves.from_xbeach(str(nc_path))
-
-        written = pd.read_csv(out_path, sep=" ", header=None, names=["time", "bzi"])
-        # Within [6,18] the series is a mix of the 0.0-mean part (hours 6-11)
-        # and the 10.0-mean part (hours 12-18) - its own mean should still be
-        # ~0 because the code demeans using exactly this cropped window.
-        assert abs(written["bzi"].mean()) < 1e-6
-
-    def test_registers_bzifile_in_config(self, model, tmp_path):
-        nc_path = tmp_path / "xbeach.nc"
-        _write_synthetic_xbeach_nc(nc_path)
-
-        waves = WavesForcing(model)
-        waves.from_xbeach(str(nc_path), out_filename="sfincs.bzi")
-
-        assert model.config.get("bzifile") == "sfincs.bzi"
-
-    def test_nx_index_selects_arbitrary_profile_point_not_just_pointx(self, model, tmp_path):
-        # point_index only ever indexes into ds["pointx"] (the XBeach
-        # "point"-type outputs, typically just the runup gauge - a single
-        # coordinate) and then finds the nearest match in the *global*
-        # spatial array - it cannot target an arbitrary nx position
-        # directly. nx_index must bypass pointx entirely and select the
-        # nx position directly, so a case can force with e.g. the point
-        # where depth crosses a specific isobath, regardless of where the
-        # runup gauge happens to sit.
-        n_time, nx = 12, 5
-        t = np.arange(n_time)
-        time = t * 3600.0
-        zs = np.zeros((n_time, 1, nx))
-        for j in range(nx):
-            amplitude = j + 1  # nx=0 -> amp 1, nx=3 -> amp 4, distinct per index
-            zs[:, 0, j] = amplitude * np.sin(2 * np.pi * t / n_time)
-        ds = xr.Dataset(
-            {"zs": (("globaltime", "ny", "nx"), zs)},
-            coords={
-                "globaltime": time,
-                "globalx": (("ny", "nx"), np.array([[0.0, -10.0, -20.0, -30.0, -40.0]])),
-                "pointx": ("points", np.array([0.0])),  # nearest to nx_index=0 only
-            },
-        )
-        nc_path = tmp_path / "xbeach_multi.nc"
-        ds.to_netcdf(nc_path)
-
-        model.setup_config(tref="20250618 000000", tstart="20250618 000000", tstop="20250618 110000")
-        waves = WavesForcing(model)
-        out_path = waves.from_xbeach(str(nc_path), nx_index=3)
-
-        written = pd.read_csv(out_path, sep=" ", header=None, names=["time", "bzi"])
-        # nx=3 has amplitude 4, nx=0 (what point_index=0 would pick, since
-        # pointx=[0.0] is nearest to nx=0) has amplitude 1 - the two are
-        # clearly distinguishable, proving nx_index bypassed pointx.
-        assert written["bzi"].abs().max() > 3.0
-
-    def test_raises_when_window_crop_is_empty(self, model, tmp_path):
-        nc_path = tmp_path / "xbeach.nc"
-        # nc timestamps are always tref + globaltime seconds (here: tref, tref+1h).
-        # Point [tstart, tstop] a full day later so the crop yields nothing.
-        _write_synthetic_xbeach_nc(nc_path, n_time=2)
-        model.setup_config(tref="20200101 000000", tstart="20200102 000000", tstop="20200102 010000")
-
-        waves = WavesForcing(model)
-        with pytest.raises(RuntimeError):
-            waves.from_xbeach(str(nc_path))
+def _interior(df, margin=600):
+    """Rows away from the window edges."""
+    t0, t1 = df.index[0], df.index[-1]
+    return df.loc[t0 + pd.Timedelta(seconds=margin): t1 - pd.Timedelta(seconds=margin)]
 
 
-class TestUsesFreeSurfaceNotWaveHeight:
-    def test_bzi_is_demeaned_zs_not_h(self, model, tmp_path):
-        nc_path = tmp_path / "xb.nc"
-        _write_synthetic_xbeach_nc(nc_path, n_time=48, mean_before=0.6, mean_after=0.6)
+def _seconds_from_start(index):
+    return (index - XBEACH_START).total_seconds().to_numpy()
 
-        out_path = WavesForcing(model).from_xbeach(str(nc_path), point_index=0)
-        written = pd.read_csv(out_path, sep=" ", header=None, names=["time", "bzi"])
 
-        # H is a non-negative magnitude; the demeaned zs crosses zero
-        assert (written["bzi"] < 0).any()
-        assert abs(written["bzi"].mean()) < 1e-6
+def _run(model, nc_path, **kwargs):
+    kwargs.setdefault("xbeach_start", XBEACH_START)
+    return WavesForcing(model).from_xbeach(str(nc_path), x_bnd=X_BND, y_bnd=Y_BND, **kwargs)
+
+
+class TestBandSplit:
+    def test_bzs_recovers_the_slow_level(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        df = _interior(_run(model, nc))
+        slow, *_ = _components(_seconds_from_start(df.index))
+        np.testing.assert_allclose(df["bzs"], slow, atol=5e-3)
+
+    def test_bzi_is_only_the_incoming_infragravity_wave(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        df = _interior(_run(model, nc))
+        _, eta_in, _, _ = _components(_seconds_from_start(df.index))
+        np.testing.assert_allclose(df["bzi"], eta_in, atol=1e-2)
+
+    def test_without_split_bzi_is_the_total_infragravity_signal(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, variables=("zs",))
+        df = _interior(_run(model, nc, incoming=False))
+        _, eta_in, eta_out, _ = _components(_seconds_from_start(df.index))
+        np.testing.assert_allclose(df["bzi"], eta_in + eta_out, atol=1e-2)
+
+    def test_short_waves_are_kept_when_t_short_is_none(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, variables=("zs",))
+        df = _interior(_run(model, nc, incoming=False, t_short=None))
+        _, eta_in, eta_out, eta_sw = _components(_seconds_from_start(df.index))
+        np.testing.assert_allclose(df["bzi"], eta_in + eta_out + eta_sw, atol=1e-2)
+
+
+class TestFiles:
+    def test_bzi_has_the_same_rows_and_times_as_bzs(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        _run(model, nc)
+
+        bzs_times = pd.DatetimeIndex(model.forcing["bzs"]["time"].values)
+        bzi = np.loadtxt(f"{model.root}/sfincs.bzi")
+        tref = pd.Timestamp("2025-06-18 00:00")
+        assert bzi.shape == (bzs_times.size, 2)
+        np.testing.assert_allclose(bzi[:, 0], (bzs_times - tref).total_seconds())
+        assert model.config["bzifile"] == "sfincs.bzi"
+
+    def test_returns_series_within_the_model_period(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        df = _run(model, nc)
+        assert list(df.columns) == ["zs", "bzs", "bzi"]
+        assert df.index[0] == pd.Timestamp("2025-06-18 06:00")
+        assert df.index[-1] == pd.Timestamp("2025-06-18 08:00")
+
+    def test_bzs_written_through_waterlevel_forcing(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        df = _run(model, nc)
+        bzs = model.forcing["bzs"].to_pandas().iloc[:, 0]
+        np.testing.assert_allclose(bzs.to_numpy(), df["bzs"].to_numpy())
+
+    def test_dt_out_subsamples_and_keeps_tstop(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        df = _run(model, nc, dt_out=7)
+        steps = np.diff(df.index.values[:-1]).astype("timedelta64[s]").astype(int)
+        assert np.all(steps == 7)
+        assert df.index[-1] == pd.Timestamp("2025-06-18 08:00")
+        bzi = np.loadtxt(f"{model.root}/sfincs.bzi")
+        assert bzi.shape[0] == len(df)
+
+
+class TestTimeReference:
+    def test_xbeach_start_sets_the_dates(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        start = XBEACH_START - pd.Timedelta(minutes=10)
+        df = _run(model, nc, xbeach_start=start)
+        t = (df.index - start).total_seconds().to_numpy()
+        slow, eta_in, eta_out, eta_sw = _components(t)
+        np.testing.assert_allclose(df["zs"], slow + eta_in + eta_out + eta_sw, atol=1e-9)
+
+    def test_raises_when_run_does_not_cover_the_model_period(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, duration=3600)
+        with pytest.raises(ValueError, match="does not cover"):
+            _run(model, nc)
+
+    def test_warns_when_margin_is_shorter_than_t_slow(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, duration=2 * 3600 + 200)
+        with pytest.warns(UserWarning, match="edge effects"):
+            _run(model, nc, xbeach_start=pd.Timestamp("2025-06-18 05:59"))
+
+
+class TestErrors:
+    def test_raises_when_point_output_is_missing(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, variables=("zs",))
+        with pytest.raises(KeyError, match="point_hh"):
+            _run(model, nc)
+
+    def test_raises_when_point_index_is_out_of_range(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        with pytest.raises(IndexError):
+            _run(model, nc, point_index=3)
+
+    def test_raises_when_time_step_varies(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        t = np.arange(0.0, 3 * 3600 + 1)
+        t[5000:] += 0.5
+        _write_point_nc(nc, time_s=t)
+        with pytest.raises(ValueError, match="constant"):
+            _run(model, nc)
+
+    def test_raises_when_point_is_dry(self, model, tmp_path):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc, hh_offset=-DEPTH - 0.4)
+        with pytest.raises(ValueError, match="stays wet"):
+            _run(model, nc)
+
+    @pytest.mark.parametrize(
+        "kwargs, message",
+        [
+            (dict(t_short=300.0), "shorter than t_slow"),
+            (dict(t_short=1.5), "twice the XBeach point time step"),
+            (dict(dt_out=2.5), "integer multiple"),
+            (dict(dt_out=13), "aliasing"),
+            (dict(filter_order=0), "positive integer"),
+        ],
+    )
+    def test_raises_on_invalid_parameters(self, model, tmp_path, kwargs, message):
+        nc = tmp_path / "xb.nc"
+        _write_point_nc(nc)
+        with pytest.raises(ValueError, match=message):
+            _run(model, nc, **kwargs)
