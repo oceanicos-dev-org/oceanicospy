@@ -87,21 +87,7 @@ class WindForcing:
         v10 = ds_era5.variables['v10'].values
         u10 = ds_era5.variables['u10'].values
         time = pd.to_datetime(ds_era5.variables['valid_time'].values)
-<<<<<<< HEAD
-        time_to_write = time.map(lambda x: x.strftime('%Y%m%d.%H%M'))
-
-        file = open(f'{self.init.dict_folders["input"]}domain_0{self.domain_number}/{ascii_filename}','w')
-        for idx,t in enumerate(time_to_write):
-            file.write(t)
-            file.write('\n')
-            u10_to_write=u10[idx,::-1,:] # the order in the latitude is reversed because higher lats are first
-            v10_to_write=v10[idx,::-1,:]
-            file.write(pd.DataFrame(u10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-            file.write(pd.DataFrame(v10_to_write).to_csv(index=False, header=False, na_rep=0, float_format='%7.3f').replace(',', ' '))
-        file.close()
-=======
         self._write_wind_ascii(time, u10, v10, ascii_filename)
->>>>>>> lroserom/bug/swan-nonstat-inputs
 
     def _CMDS_nc_to_ascii(self,cmds_filename,ascii_filename):
         """
@@ -122,12 +108,7 @@ class WindForcing:
         v10 = ds_cdms.variables['northward_wind'].values
         u10 = ds_cdms.variables['eastward_wind'].values
         time = pd.to_datetime(ds_cdms.variables['time'].values)
-<<<<<<< HEAD
-        time_to_write = time.map(lambda x: x.strftime('%Y%m%d.%H%M'))
-        # time_to_write = time.format(formatter=lambda x: x.strftime('%Y%m%d.%H%M'))
-=======
         self._write_wind_ascii(time, u10, v10, ascii_filename)
->>>>>>> lroserom/bug/swan-nonstat-inputs
 
     @staticmethod
     def _south_to_north(ds):
