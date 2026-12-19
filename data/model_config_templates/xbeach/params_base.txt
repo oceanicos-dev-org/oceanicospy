@@ -59,6 +59,10 @@ hmin         = $hmin
 tideloc      = $act_tide
 zs0file      = $sealevelfilepath
 
+%%% Bottom friction
+bedfriction = $bedfric_model
+befricfile = $bedfric_file
+
 %%% Vegetation
 nveg = $number_species
 vegcanflo = $act_vegcanflow
@@ -74,23 +78,6 @@ tstop        = $tstop_value
 tstart       = $tstart_value
 tint         = $tint_value
 tintg        = $tintg_value
-
-%%% Model time %%%
-CFL          = $CFL_parameter
-tstart       = $tstart_value
-tstop        = $tstop_value
-tintg        = $tintg_value
-tintp        = $tintp_value
-
-%%% Sediment transport %%%
-facua        = $facua
-form         = $form
-dilatancy    = $dilatancy
-
-%%% Avalanching %%%
-hswitch      = $hswitch
-dryslp       = $dryslp
-wetslp       = $wetslp
 
 %%% Output selection %%%
 outputformat = netcdf

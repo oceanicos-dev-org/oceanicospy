@@ -5,3 +5,4 @@ from .waterlevel_forcing import *
 from .boundary_conds import *
 from .vegetation import *
 from .synthetic_bat import *
+from .bedfriction import *
