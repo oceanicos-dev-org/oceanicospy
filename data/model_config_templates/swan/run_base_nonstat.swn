@@ -28,7 +28,7 @@ $ Initial conditions-------------------------------------
 INIT DEF
 $
 $ Boundary conditions ------------------------------------
-BOU SHAP JON PEAK
+BOU SHAP JON PEAK DSPR DEGREES
 $boundaries_line
 $
 $ Physics ------------------------------------------------

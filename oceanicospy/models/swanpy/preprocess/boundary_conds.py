@@ -87,7 +87,8 @@ class BoundaryConditions:
         ERA5download_obj = ERA5Downloader(
                         variables = ["mean_wave_direction",
                                    "significant_height_of_combined_wind_waves_and_swell",
-                                   "peak_wave_period"],
+                                   "peak_wave_period",
+                                   "wave_spectral_directional_width"],
                         lon_min = wind_info['lon_ll_corner_wind'],
                         lon_max = wind_info['lon_ll_corner_wind'] + (wind_info['nx_wind'] * wind_info['dx_wind']),
                         lat_min = wind_info['lat_ll_corner_wind'],
@@ -197,13 +198,15 @@ class BoundaryConditions:
         swh = np.zeros(len(time))
         pp = np.zeros(len(time))
         mwd = np.zeros(len(time))
+        wdw = np.zeros(len(time))
         for i in range(len(time)):
             data_per_time = ds.isel(valid_time=np.where(ds.valid_time.values==time[i])[0][0],
                             latitude=lat_idx,longitude=lon_idx)
             swh[i] = data_per_time.swh.values
             pp[i] = data_per_time.pp1d.values
             mwd[i] = data_per_time.mwd.values
-        df_tpar = pd.DataFrame({'Tiempo':strtime,'Altura':swh,'Periodo':pp,'Direccion':mwd,'dd':40})
+            wdw[i] = data_per_time.wdw.values
+        df_tpar = pd.DataFrame({'Tiempo':strtime,'Altura':swh,'Periodo':pp,'Direccion':mwd,'dd':wdw*180/np.pi})
         with open (tpar_filename+'.bnd', "w") as file:
                 file.write("TPAR \n")
                 np.savetxt(file,df_tpar,fmt =('%s  %7.9f  %8.9f  %9.9f  %5.1f'))
